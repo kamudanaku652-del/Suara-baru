@@ -1,0 +1,1071 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<!-- Playables SDK -->
+<script>// Playables SDK v1.0.0
+// Game lifecycle bridge: rAF-based game-ready detection + event communication
+(function() {
+  'use strict';
+
+  // Idempotency: skip if already initialized (e.g., server-side injection
+  // followed by client-side inject-javascript via the Bloks webview component).
+  if (window.playablesSDK) return;
+
+  var HANDLER_NAME = 'playablesGameEventHandler';
+  var ANDROID_BRIDGE_NAME = '_MetaPlayablesBridge';
+  var RAF_FRAME_THRESHOLD = 3;
+
+  var gameReadySent = false;
+  var firstInteractionSent = false;
+  var errorSent = false;
+  var frameCount = 0;
+  var originalRAF = window.requestAnimationFrame;
+
+  // --- Transport Layer ---
+
+  function hasIOSBridge() {
+    return !!(window.webkit &&
+              window.webkit.messageHandlers &&
+              window.webkit.messageHandlers[HANDLER_NAME]);
+  }
+
+  function hasAndroidBridge() {
+    return !!(window[ANDROID_BRIDGE_NAME] &&
+              typeof window[ANDROID_BRIDGE_NAME].postEvent === 'function');
+  }
+
+  function isInIframe() {
+    return !!(window.parent && window.parent !== window);
+  }
+
+  function sendEvent(eventName, payload) {
+    var message = {
+      type: eventName,
+      payload: payload || {},
+      timestamp: Date.now()
+    };
+
+    if (hasIOSBridge()) {
+      try {
+        window.webkit.messageHandlers[HANDLER_NAME].postMessage(message);
+      } catch (e) { /* ignore */ }
+      return;
+    }
+
+    if (hasAndroidBridge()) {
+    try {
+      var p = payload || {};
+      p.__secureToken = window.__fbAndroidBridgeAuthToken || '';
+      p.timestamp = message.timestamp;
+      window[ANDROID_BRIDGE_NAME].postEvent(
+        eventName,
+        JSON.stringify(p)
+      );
+    } catch (e) { /* ignore */ }
+    return;
+  }
+
+    if (isInIframe()) {
+      try {
+        window.parent.postMessage(message, '*');
+      } catch (e) { /* ignore */ }
+      return;
+    }
+  }
+
+  // --- rAF Game-Ready Detection ---
+
+  function onFrame() {
+    if (gameReadySent) return;
+
+    frameCount++;
+    if (frameCount >= RAF_FRAME_THRESHOLD) {
+      gameReadySent = true;
+      sendEvent('game_ready', {
+        frame_count: frameCount,
+        detected_at: Date.now()
+      });
+      return;
+    }
+
+    originalRAF.call(window, onFrame);
+  }
+
+  if (originalRAF) {
+    window.requestAnimationFrame = function(callback) {
+      if (!gameReadySent) {
+        return originalRAF.call(window, function(timestamp) {
+          frameCount++;
+          if (frameCount >= RAF_FRAME_THRESHOLD && !gameReadySent) {
+            gameReadySent = true;
+            sendEvent('game_ready', {
+              frame_count: frameCount,
+              detected_at: Date.now()
+            });
+          }
+          callback(timestamp);
+        });
+      }
+      return originalRAF.call(window, callback);
+    };
+  }
+
+  // --- First User Interaction Detection ---
+
+  function setupFirstInteractionDetection() {
+    var events = ['touchstart', 'mousedown', 'keydown'];
+
+    function onFirstInteraction() {
+      if (firstInteractionSent) return;
+      firstInteractionSent = true;
+      sendEvent('user_interaction_start', null);
+
+      for (var i = 0; i < events.length; i++) {
+        document.removeEventListener(events[i], onFirstInteraction, true);
+      }
+    }
+
+    for (var i = 0; i < events.length; i++) {
+      document.addEventListener(events[i], onFirstInteraction, true);
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', setupFirstInteractionDetection);
+  } else {
+    setupFirstInteractionDetection();
+  }
+
+  // --- Auto Error Capture ---
+
+  window.addEventListener('error', function(event) {
+    if (errorSent) return;
+    errorSent = true;
+    sendEvent('error', {
+      message: event.message || 'Unknown error',
+      source: event.filename || '',
+      lineno: event.lineno || 0,
+      colno: event.colno || 0,
+      auto_captured: true
+    });
+  });
+
+  window.addEventListener('unhandledrejection', function(event) {
+    if (errorSent) return;
+    errorSent = true;
+    var reason = event.reason;
+    sendEvent('error', {
+      message: (reason instanceof Error) ? reason.message : String(reason),
+      type: 'unhandled_promise_rejection',
+      auto_captured: true
+    });
+  });
+
+  // --- Public API ---
+
+  window.playablesSDK = {
+    complete: function(score) {
+      sendEvent('game_ended', {
+        score: score,
+        completed: true
+      });
+    },
+
+    error: function(message) {
+      if (errorSent) return;
+      errorSent = true;
+      sendEvent('error', {
+        message: message || 'Unknown error',
+        auto_captured: false
+      });
+    },
+
+    sendEvent: function(eventName, payload) {
+      if (!eventName || typeof eventName !== 'string') return;
+      sendEvent(eventName, payload);
+    }
+  };
+
+  // Kick off rAF detection in case no game code calls rAF immediately
+  if (originalRAF) {
+    originalRAF.call(window, onFrame);
+  }
+})();</script>
+<!-- PLAYABLE_TOUCH_PATCH_V1 --><script>
+(function() {
+  if (window.__playableTouchPatchInstalled) return;
+  window.__playableTouchPatchInstalled = true;
+  var origAdd = EventTarget.prototype.addEventListener;
+  var blockedTypes = { touchstart: 1, touchmove: 1, wheel: 1 };
+  EventTarget.prototype.addEventListener = function(type, listener, options) {
+    if (blockedTypes[type]) {
+      if (options === undefined || options === null) {
+        options = { passive: true };
+      } else if (typeof options === 'boolean') {
+        options = { capture: options, passive: true };
+      } else {
+        options = Object.assign({}, options, { passive: true });
+      }
+    }
+    return origAdd.call(this, type, listener, options);
+  };
+})();
+</script><script>window.Intl=window.Intl||{};Intl.t=function(s){return(Intl._locale&&Intl._locale[s])||s;};</script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Voice Changer - Deep & Jernih</title>
+<style>
+    :root {
+        --bg-primary: #0f172a;
+        --bg-secondary: #1e293b;
+        --accent: #6366f1;
+        --accent-hover: #4f46e5;
+    }
+    
+    * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+    }
+    
+    body {
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+        background: var(--bg-primary);
+        color: #e2e8f0;
+        min-height: 100vh;
+        padding: 1rem;
+    }
+    
+    .max-w-3xl { max-width: 48rem; }
+    .mx-auto { margin-left: auto; margin-right: auto; }
+    .text-center { text-align: center; }
+    .mb-2 { margin-bottom: 0.5rem; }
+    .mb-3 { margin-bottom: 0.75rem; }
+    .mb-4 { margin-bottom: 1rem; }
+    .mb-5 { margin-bottom: 1.25rem; }
+    .mb-6 { margin-bottom: 1.5rem; }
+    .mt-3 { margin-top: 0.75rem; }
+    .mt-6 { margin-top: 1.5rem; }
+    .mt-8 { margin-top: 2rem; }
+    .p-4 { padding: 1rem; }
+    .p-5 { padding: 1.25rem; }
+    .px-5 { padding-left: 1.25rem; padding-right: 1.25rem; }
+    .px-6 { padding-left: 1.5rem; padding-right: 1.5rem; }
+    .py-3 { padding-top: 0.75rem; padding-bottom: 0.75rem; }
+    .py-3\.5 { padding-top: 0.875rem; padding-bottom: 0.875rem; }
+    .py-4 { padding-top: 1rem; padding-bottom: 1rem; }
+    .gap-2 { gap: 0.5rem; }
+    .gap-3 { gap: 0.75rem; }
+    .flex { display: flex; }
+    .grid { display: grid; }
+    .hidden { display: none; }
+    .block { display: block; }
+    .inline-flex { display: inline-flex; }
+    .items-center { align-items: center; }
+    .justify-center { justify-content: center; }
+    .justify-between { justify-content: space-between; }
+    .flex-col { flex-direction: column; }
+    .w-full { width: 100%; }
+    .w-16 { width: 4rem; }
+    .h-16 { height: 4rem; }
+    .w-3 { width: 0.75rem; }
+    .h-3 { height: 0.75rem; }
+    .w-1 { width: 0.25rem; }
+    .h-4 { height: 1rem; }
+    .h-8 { height: 2rem; }
+    .h-12 { height: 3rem; }
+    .h-6 { height: 1.5rem; }
+    .h-10 { height: 2.5rem; }
+    .rounded-2xl { border-radius: 1rem; }
+    .rounded-xl { border-radius: 0.75rem; }
+    .rounded-lg { border-radius: 0.5rem; }
+    .rounded-full { border-radius: 9999px; }
+    .font-semibold { font-weight: 600; }
+    .font-bold { font-weight: 700; }
+    .font-medium { font-weight: 500; }
+    .font-mono { font-family: ui-monospace, monospace; }
+    .text-xs { font-size: 0.75rem; }
+    .text-sm { font-size: 0.875rem; }
+    .text-lg { font-size: 1.125rem; }
+    .text-2xl { font-size: 1.5rem; }
+    .text-3xl { font-size: 1.875rem; }
+    .text-slate-300 { color: #cbd5e1; }
+    .text-slate-400 { color: #94a3b8; }
+    .text-slate-500 { color: #64748b; }
+    .text-indigo-400 { color: #818cf8; }
+    .text-rose-400 { color: #fb7185; }
+    .bg-slate-700 { background-color: #334155; }
+    .bg-slate-800\/50 { background-color: rgba(30, 41, 59, 0.5); }
+    .bg-rose-500 { background-color: #f43f5e; }
+    .bg-rose-600 { background-color: #e11d48; }
+    .bg-rose-500\/10 { background-color: rgba(244, 63, 94, 0.1); }
+    .border { border-width: 1px; }
+    .border-rose-500\/30 { border-color: rgba(244, 63, 94, 0.3); }
+    .list-decimal { list-style-type: decimal; }
+    .list-inside { list-style-position: inside; }
+    .space-y-2 > * + * { margin-top: 0.5rem; }
+    .space-y-6 > * + * { margin-top: 1.5rem; }
+    .ml-auto { margin-left: auto; }
+    
+    @media (min-width: 640px) {
+        .sm\:flex-row { flex-direction: row; }
+        .sm\:grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    
+    @media (min-width: 768px) {
+        .md\:p-6 { padding: 1.5rem; }
+        .md\:p-8 { padding: 2rem; }
+        .md\:mb-8 { margin-bottom: 2rem; }
+        .md\:text-base { font-size: 1rem; }
+        .md\:text-4xl { font-size: 2.25rem; }
+        .md\:grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    
+    .glass {
+        background: rgba(30, 41, 59, 0.7);
+        backdrop-filter: blur(12px);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    
+    .btn-gradient {
+        background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+        transition: all 0.3s ease;
+        border: none;
+        cursor: pointer;
+        color: white;
+    }
+    
+    .btn-gradient:hover:not(:disabled) {
+        background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+        transform: translateY(-2px);
+        box-shadow: 0 10px 25px -5px rgba(99, 102, 241, 0.4);
+    }
+    
+    .btn-gradient:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+    }
+
+    .preset-btn {
+        transition: all 0.3s ease;
+        border: 2px solid transparent;
+        background-color: #334155;
+        cursor: pointer;
+        color: #e2e8f0;
+    }
+    
+    .preset-btn:hover {
+        background-color: #475569;
+    }
+    
+    .preset-btn.active {
+        background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+        border-color: #6366f1;
+        box-shadow: 0 8px 20px -5px rgba(99, 102, 241, 0.5);
+    }
+    
+    button {
+        cursor: pointer;
+        transition: all 0.3s ease;
+        border: none;
+        color: #e2e8f0;
+    }
+    
+    button:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+    }
+    
+    input[type="range"] {
+        -webkit-appearance: none;
+        appearance: none;
+        height: 6px;
+        background: #334155;
+        border-radius: 5px;
+        outline: none;
+    }
+    
+    input[type="range"]::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 18px;
+        height: 18px;
+        background: var(--accent);
+        cursor: pointer;
+        border-radius: 50%;
+        box-shadow: 0 0 10px rgba(99, 102, 241, 0.5);
+    }
+    
+    input[type="range"]::-moz-range-thumb {
+        width: 18px;
+        height: 18px;
+        background: var(--accent);
+        cursor: pointer;
+        border-radius: 50%;
+        border: none;
+        box-shadow: 0 0 10px rgba(99, 102, 241, 0.5);
+    }
+    
+    .wave {
+        background: linear-gradient(90deg, transparent, #6366f1, transparent);
+        animation: wave 1.5s ease-in-out infinite;
+    }
+    
+    @keyframes wave {
+        0%, 100% { transform: scaleY(0.5); }
+        50% { transform: scaleY(1); }
+    }
+    
+    .recording-dot {
+        animation: pulse 1.5s ease-in-out infinite;
+    }
+    
+    @keyframes pulse {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.3; }
+    }
+    
+    audio {
+        width: 100%;
+        border-radius: 0.5rem;
+    }
+    
+    .bg-gradient-text {
+        background: linear-gradient(to right, #818cf8, #c084fc);
+        -webkit-background-clip: text;
+        background-clip: text;
+        -webkit-text-fill-color: transparent;
+    }
+    
+    @keyframes spin { 
+        0% { transform: rotate(0deg); } 
+        100% { transform: rotate(360deg); } 
+    }
+</style>
+</head>
+<body>
+    <div class="max-w-3xl mx-auto">
+        <!-- Header -->
+        <div class="text-center mb-6 md:mb-8">
+            <div class="inline-flex items-center justify-center w-16 h-16 rounded-2xl btn-gradient mb-4 text-3xl">
+                🎙️
+            </div>
+            <h1 class="text-3xl md:text-4xl font-bold mb-2 bg-gradient-text">
+                Voice Changer Pro
+            </h1>
+            <p class="text-slate-400 text-sm md:text-base">Ubah suara jadi deep, jernih, bass, atau tube warmth dalam 1 klik</p>
+        </div>
+
+        <!-- Preset Selection -->
+        <div class="glass rounded-2xl p-5 mb-6">
+            <h2 class="font-semibold mb-4 flex items-center gap-2">
+                <span class="text-indigo-400">✨</span>
+                Pilih Preset
+            </h2>
+            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                <button id="presetDeep" class="preset-btn active py-3.5 px-5 rounded-xl font-semibold flex items-center justify-center gap-2">
+                    <span>⬇️</span>
+                    <span>Deep Jernih</span>
+                </button>
+                <button id="presetBass" class="preset-btn py-3.5 px-5 rounded-xl font-semibold flex items-center justify-center gap-2">
+                    <span>🔊</span>
+                    <span>Jernih + Bass</span>
+                </button>
+                <button id="presetTube" class="preset-btn py-3.5 px-5 rounded-xl font-semibold flex items-center justify-center gap-2">
+                    <span>📻</span>
+                    <span>Tabung Jernih</span>
+                </button>
+            </div>
+            <p id="presetDesc" class="text-xs text-slate-400 mt-3 text-center">
+                Pitch -3, bass +25%, treble +12%, reverb 5%, noise reduction ON
+            </p>
+        </div>
+
+        <!-- Petunjuk -->
+        <div class="glass rounded-2xl p-5 mb-6">
+            <h2 class="font-semibold mb-3 flex items-center gap-2">
+                <span class="text-indigo-400">💡</span>
+                Cara Pakai
+            </h2>
+            <ol class="text-sm text-slate-300 space-y-2 list-decimal list-inside">
+                <li>Pilih preset yang kamu mau</li>
+                <li>Klik "Mulai Rekam" dan izinkan akses mikrofon</li>
+                <li>Bicara dengan jelas, lalu klik "Stop Rekam"</li>
+                <li>Tekan "Proses Audio" untuk apply preset otomatis</li>
+                <li>Fine-tune dengan slider jika perlu</li>
+                <li>Download hasil audio dalam format WAV</li>
+            </ol>
+        </div>
+
+        <!-- Recording Section -->
+        <div class="glass rounded-2xl p-5 md:p-6 mb-6">
+            <div class="flex flex-col sm:flex-row gap-3 mb-5">
+                <button id="recordBtn" class="btn-gradient flex-1 py-3.5 px-6 rounded-xl font-semibold flex items-center justify-center gap-2">
+                    <span>🎤</span>
+                    <span>Mulai Rekam</span>
+                </button>
+                <button id="stopBtn" disabled class="bg-rose-600 flex-1 py-3.5 px-6 rounded-xl font-semibold flex items-center justify-center gap-2">
+                    <span>⏹️</span>
+                    <span>Stop Rekam</span>
+                </button>
+            </div>
+
+            <div id="recordingStatus" class="hidden mb-4">
+                <div class="flex items-center gap-3 bg-rose-500/10 border border-rose-500/30 rounded-lg p-3">
+                    <div class="recording-dot w-3 h-3 bg-rose-500 rounded-full"></div>
+                    <span class="text-sm font-medium text-rose-400">Sedang merekam...</span>
+                    <span id="timer" class="ml-auto text-sm font-mono text-rose-400">00:00</span>
+                </div>
+            </div>
+
+            <!-- Waveform Visualizer -->
+            <div id="visualizer" class="hidden h-16 mb-4 flex items-center justify-center gap-1">
+                <div class="wave w-1 h-4 rounded-full"></div>
+                <div class="wave w-1 h-8 rounded-full" style="animation-delay: 0.1s"></div>
+                <div class="wave w-1 h-12 rounded-full" style="animation-delay: 0.2s"></div>
+                <div class="wave w-1 h-6 rounded-full" style="animation-delay: 0.3s"></div>
+                <div class="wave w-1 h-10 rounded-full" style="animation-delay: 0.4s"></div>
+                <div class="wave w-1 h-8 rounded-full" style="animation-delay: 0.5s"></div>
+                <div class="wave w-1 h-4 rounded-full" style="animation-delay: 0.6s"></div>
+            </div>
+
+            <!-- Original Audio Player -->
+            <div id="originalSection" class="hidden">
+                <label class="text-sm font-medium text-slate-300 mb-2 block">Audio Asli</label>
+                <audio id="originalAudio" controls class="w-full mb-3 rounded-lg"></audio>
+            </div>
+        </div>
+
+        <!-- Process Button -->
+        <button id="processBtn" disabled class="btn-gradient w-full py-4 px-6 rounded-xl font-bold text-lg flex items-center justify-center gap-3 mb-6">
+            <span>⚡</span>
+            <span>Proses Audio</span>
+        </button>
+
+        <!-- Controls -->
+        <div id="controlsSection" class="glass rounded-2xl p-5 md:p-6 mb-6 hidden">
+            <h3 class="font-semibold mb-5 flex items-center gap-2">
+                <span class="text-indigo-400">🎚️</span>
+                Fine-Tune Manual
+            </h3>
+            
+            <div class="space-y-6">
+                <!-- Pitch -->
+                <div id="pitchControl">
+                    <div class="flex justify-between mb-2">
+                        <label class="text-sm font-medium text-slate-300">Pitch</label>
+                        <span id="pitchValue" class="text-sm font-mono text-indigo-400">-3 semitones</span>
+                    </div>
+                    <input type="range" id="pitchSlider" min="-6" max="0" step="0.1" value="-3" class="w-full">
+                    <div class="flex justify-between text-xs text-slate-500 mt-1">
+                        <span>-6</span>
+                        <span>0</span>
+                    </div>
+                </div>
+
+                <!-- Bass -->
+                <div>
+                    <div class="flex justify-between mb-2">
+                        <label class="text-sm font-medium text-slate-300">Bass Boost</label>
+                        <span id="bassValue" class="text-sm font-mono text-indigo-400">+25%</span>
+                    </div>
+                    <input type="range" id="bassSlider" min="0" max="50" step="1" value="25" class="w-full">
+                    <div class="flex justify-between text-xs text-slate-500 mt-1">
+                        <span>0%</span>
+                        <span>+50%</span>
+                    </div>
+                </div>
+
+                <!-- Low-Mid -->
+                <div>
+                    <div class="flex justify-between mb-2">
+                        <label class="text-sm font-medium text-slate-300">Low-Mid (250Hz)</label>
+                        <span id="lowMidValue" class="text-sm font-mono text-indigo-400">0%</span>
+                    </div>
+                    <input type="range" id="lowMidSlider" min="0" max="40" step="1" value="0" class="w-full">
+                    <div class="flex justify-between text-xs text-slate-500 mt-1">
+                        <span>0%</span>
+                        <span>+40%</span>
+                    </div>
+                </div>
+
+                <!-- Treble -->
+                <div>
+                    <div class="flex justify-between mb-2">
+                        <label class="text-sm font-medium text-slate-300">Treble Clarity</label>
+                        <span id="trebleValue" class="text-sm font-mono text-indigo-400">+12%</span>
+                    </div>
+                    <input type="range" id="trebleSlider" min="0" max="30" step="1" value="12" class="w-full">
+                    <div class="flex justify-between text-xs text-slate-500 mt-1">
+                        <span>0%</span>
+                        <span>+30%</span>
+                    </div>
+                </div>
+
+                <!-- Warmth/Saturation -->
+                <div>
+                    <div class="flex justify-between mb-2">
+                        <label class="text-sm font-medium text-slate-300">Warmth / Saturation</label>
+                        <span id="warmthValue" class="text-sm font-mono text-indigo-400">0%</span>
+                    </div>
+                    <input type="range" id="warmthSlider" min="0" max="30" step="1" value="0" class="w-full">
+                    <div class="flex justify-between text-xs text-slate-500 mt-1">
+                        <span>0%</span>
+                        <span>+30%</span>
+                    </div>
+                </div>
+            </div>
+
+            <button id="applyBtn" class="mt-6 w-full bg-slate-700 py-3 px-6 rounded-xl font-semibold flex items-center justify-center gap-2">
+                <span>🔄</span>
+                <span>Terapkan Perubahan</span>
+            </button>
+        </div>
+
+        <!-- Processed Audio -->
+        <div id="processedSection" class="glass rounded-2xl p-5 md:p-6 hidden">
+            <h3 class="font-semibold mb-4 flex items-center gap-2">
+                <span class="text-indigo-400">🎵</span>
+                Hasil Audio
+            </h3>
+            <audio id="processedAudio" controls class="w-full mb-4 rounded-lg"></audio>
+            
+            <div class="bg-slate-800/50 rounded-lg p-4 mb-4 text-xs text-slate-400">
+                <div class="grid grid-cols-2 gap-2">
+                    <div>Preset: <span id="finalPreset" class="text-indigo-400">Deep Jernih</span></div>
+                    <div>Pitch: <span id="finalPitch" class="text-indigo-400">-3 st</span></div>
+                    <div>Bass: <span id="finalBass" class="text-indigo-400">+25%</span></div>
+                    <div>Low-Mid: <span id="finalLowMid" class="text-indigo-400">0%</span></div>
+                    <div>Treble: <span id="finalTreble" class="text-indigo-400">+12%</span></div>
+                    <div>Warmth: <span id="finalWarmth" class="text-indigo-400">0%</span></div>
+                    <div>Reverb: <span id="finalReverb" class="text-indigo-400">5%</span></div>
+                    <div>Noise Red: <span id="finalNR" class="text-indigo-400">ON</span></div>
+                </div>
+            </div>
+
+            <button id="downloadBtn" class="btn-gradient w-full py-3.5 px-6 rounded-xl font-semibold flex items-center justify-center gap-2">
+                <span>⬇️</span>
+                <span>Download WAV</span>
+            </button>
+        </div>
+
+        <!-- Footer -->
+        <div class="text-center text-xs text-slate-500 mt-8">
+            <p>Semua proses dilakukan di browser. Audio tidak dikirim ke server.</p>
+        </div>
+    </div>
+
+<script>
+    let audioContext;
+    let mediaRecorder;
+    let audioChunks = [];
+    let originalBuffer;
+    let processedBuffer;
+    let stream;
+    let startTime;
+    let timerInterval;
+    let currentPreset = 'deep';
+
+    const presets = {
+        deep: {
+            name: 'Deep Jernih',
+            desc: 'Pitch -3, bass +25%, treble +12%, reverb 5%, noise reduction ON',
+            pitch: -3,
+            bass: 25,
+            lowMid: 0,
+            treble: 12,
+            warmth: 0,
+            reverb: 0.05,
+            volume: 1.1,
+            noiseReduction: true,
+            showPitch: true
+        },
+        bass: {
+            name: 'Jernih + Bass',
+            desc: 'Pitch 0, bass +30%, treble +15%, reverb 0%, noise reduction ON',
+            pitch: 0,
+            bass: 30,
+            lowMid: 0,
+            treble: 15,
+            warmth: 0,
+            reverb: 0,
+            volume: 1.05,
+            noiseReduction: true,
+            showPitch: true
+        },
+        tube: {
+            name: 'Tabung Jernih',
+            desc: 'Pitch 0, bass +35%, low-mid +20%, treble +10%, warmth +15%, reverb 8%, noise reduction ON',
+            pitch: 0,
+            bass: 35,
+            lowMid: 20,
+            treble: 10,
+            warmth: 15,
+            reverb: 0.08,
+            volume: 1.05,
+            noiseReduction: true,
+            showPitch: true
+        }
+    };
+
+    const recordBtn = document.getElementById('recordBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const processBtn = document.getElementById('processBtn');
+    const applyBtn = document.getElementById('applyBtn');
+    const downloadBtn = document.getElementById('downloadBtn');
+    const presetDeep = document.getElementById('presetDeep');
+    const presetBass = document.getElementById('presetBass');
+    const presetTube = document.getElementById('presetTube');
+    const presetDesc = document.getElementById('presetDesc');
+    const originalAudio = document.getElementById('originalAudio');
+    const processedAudio = document.getElementById('processedAudio');
+    const recordingStatus = document.getElementById('recordingStatus');
+    const visualizer = document.getElementById('visualizer');
+    const originalSection = document.getElementById('originalSection');
+    const controlsSection = document.getElementById('controlsSection');
+    const processedSection = document.getElementById('processedSection');
+    const timer = document.getElementById('timer');
+    const pitchControl = document.getElementById('pitchControl');
+
+    const pitchSlider = document.getElementById('pitchSlider');
+    const bassSlider = document.getElementById('bassSlider');
+    const lowMidSlider = document.getElementById('lowMidSlider');
+    const trebleSlider = document.getElementById('trebleSlider');
+    const warmthSlider = document.getElementById('warmthSlider');
+    const pitchValue = document.getElementById('pitchValue');
+    const bassValue = document.getElementById('bassValue');
+    const lowMidValue = document.getElementById('lowMidValue');
+    const trebleValue = document.getElementById('trebleValue');
+    const warmthValue = document.getElementById('warmthValue');
+
+    function applyPreset(presetKey) {
+        currentPreset = presetKey;
+        const p = presets[presetKey];
+        
+        presetDeep.classList.toggle('active', presetKey === 'deep');
+        presetBass.classList.toggle('active', presetKey === 'bass');
+        presetTube.classList.toggle('active', presetKey === 'tube');
+        presetDesc.textContent = p.desc;
+        
+        pitchSlider.value = p.pitch;
+        bassSlider.value = p.bass;
+        lowMidSlider.value = p.lowMid;
+        trebleSlider.value = p.treble;
+        warmthSlider.value = p.warmth;
+        
+        pitchValue.textContent = `${p.pitch} semitones`;
+        bassValue.textContent = `+${p.bass}%`;
+        lowMidValue.textContent = `${p.lowMid}%`;
+        trebleValue.textContent = `+${p.treble}%`;
+        warmthValue.textContent = `${p.warmth}%`;
+        
+        pitchControl.style.display = p.showPitch ? 'block' : 'none';
+    }
+
+    presetDeep.addEventListener('click', () => applyPreset('deep'));
+    presetBass.addEventListener('click', () => applyPreset('bass'));
+    presetTube.addEventListener('click', () => applyPreset('tube'));
+    
+    applyPreset('deep');
+
+    pitchSlider.addEventListener('input', () => {
+        pitchValue.textContent = `${pitchSlider.value} semitones`;
+    });
+    bassSlider.addEventListener('input', () => {
+        bassValue.textContent = `+${bassSlider.value}%`;
+    });
+    lowMidSlider.addEventListener('input', () => {
+        lowMidValue.textContent = `${lowMidSlider.value}%`;
+    });
+    trebleSlider.addEventListener('input', () => {
+        trebleValue.textContent = `+${trebleSlider.value}%`;
+    });
+    warmthSlider.addEventListener('input', () => {
+        warmthValue.textContent = `${warmthSlider.value}%`;
+    });
+
+    recordBtn.addEventListener('click', async () => {
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({ audio: {
+                echoCancellation: true,
+                noiseSuppression: true,
+                autoGainControl: false,
+                sampleRate: 48000
+            }});
+            
+            audioContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000 });
+            mediaRecorder = new MediaRecorder(stream);
+            audioChunks = [];
+
+            mediaRecorder.ondataavailable = e => audioChunks.push(e.data);
+            
+            mediaRecorder.onstop = async () => {
+                const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+                const arrayBuffer = await audioBlob.arrayBuffer();
+                originalBuffer = await audioContext.decodeAudioData(arrayBuffer);
+                originalAudio.src = URL.createObjectURL(audioBlob);
+                originalSection.classList.remove('hidden');
+                processBtn.disabled = false;
+                stream.getTracks().forEach(track => track.stop());
+            };
+
+            mediaRecorder.start();
+            recordBtn.disabled = true;
+            stopBtn.disabled = false;
+            recordingStatus.classList.remove('hidden');
+            visualizer.classList.remove('hidden');
+            
+            startTime = Date.now();
+            timerInterval = setInterval(() => {
+                const elapsed = Math.floor((Date.now() - startTime) / 1000);
+                const mins = String(Math.floor(elapsed / 60)).padStart(2, '0');
+                const secs = String(elapsed % 60).padStart(2, '0');
+                timer.textContent = `${mins}:${secs}`;
+            }, 1000);
+
+        } catch (err) {
+            alert('Gagal akses mikrofon: ' + err.message);
+        }
+    });
+
+    stopBtn.addEventListener('click', () => {
+        mediaRecorder.stop();
+        recordBtn.disabled = false;
+        stopBtn.disabled = true;
+        recordingStatus.classList.add('hidden');
+        visualizer.classList.add('hidden');
+        clearInterval(timerInterval);
+    });
+
+    async function processAudio() {
+        if (!originalBuffer) return;
+
+        processedSection.classList.add('hidden');
+        processBtn.disabled = true;
+        processBtn.innerHTML = '<span style="animation: spin 1s linear infinite;">⏳</span><span>Processing...</span>';
+
+        const pitch = parseFloat(pitchSlider.value);
+        const bassGain = parseFloat(bassSlider.value) / 100 * 18;
+        const lowMidGain = parseFloat(lowMidSlider.value) / 100 * 12;
+        const trebleGain = parseFloat(trebleSlider.value) / 100 * 12;
+        const warmthAmount = parseFloat(warmthSlider.value) / 100;
+        const reverbMix = presets[currentPreset].reverb;
+        const volumeBoost = presets[currentPreset].volume;
+        const noiseReduction = presets[currentPreset].noiseReduction;
+
+        try {
+            const sampleRate = originalBuffer.sampleRate;
+            const duration = originalBuffer.duration * Math.pow(2, -pitch / 12);
+            const offlineCtx = new OfflineAudioContext(
+                originalBuffer.numberOfChannels,
+                Math.ceil(sampleRate * duration),
+                sampleRate
+            );
+
+            const source = offlineCtx.createBufferSource();
+            source.buffer = originalBuffer;
+            source.playbackRate.value = Math.pow(2, pitch / 12);
+
+            // Warmth/Saturation effect using WaveShaper
+            const waveshaper = offlineCtx.createWaveShaper();
+            if (warmthAmount > 0) {
+                const curve = makeSaturationCurve(warmthAmount);
+                waveshaper.curve = curve;
+                waveshaper.oversample = '4x';
+            }
+
+            const highpass = offlineCtx.createBiquadFilter();
+            highpass.type = 'highpass';
+            highpass.frequency.value = noiseReduction ? 100 : 80;
+            highpass.Q.value = noiseReduction ? 0.9 : 0.7;
+
+            const bassFilter = offlineCtx.createBiquadFilter();
+            bassFilter.type = 'lowshelf';
+            bassFilter.frequency.value = 200;
+            bassFilter.gain.value = bassGain;
+
+            const lowMidFilter = offlineCtx.createBiquadFilter();
+            lowMidFilter.type = 'peaking';
+            lowMidFilter.frequency.value = 250;
+            lowMidFilter.Q.value = 1.2;
+            lowMidFilter.gain.value = lowMidGain;
+
+            const trebleFilter = offlineCtx.createBiquadFilter();
+            trebleFilter.type = 'highshelf';
+            trebleFilter.frequency.value = 3000;
+            trebleFilter.gain.value = trebleGain;
+
+            const presenceFilter = offlineCtx.createBiquadFilter();
+            presenceFilter.type = 'peaking';
+            presenceFilter.frequency.value = currentPreset === 'tube' ? 2200 : 2500;
+            presenceFilter.Q.value = currentPreset === 'tube' ? 0.8 : 1;
+            presenceFilter.gain.value = currentPreset === 'bass' ? 4 : currentPreset === 'tube' ? 5 : 3;
+
+            const compressor = offlineCtx.createDynamicsCompressor();
+            compressor.threshold.value = noiseReduction ? -20 : -24;
+            compressor.knee.value = currentPreset === 'tube' ? 15 : 20;
+            compressor.ratio.value = noiseReduction ? (currentPreset === 'tube' ? 8 : 6) : 4;
+            compressor.attack.value = 0.003;
+            compressor.release.value = currentPreset === 'tube' ? 0.3 : 0.25;
+
+            const dryGain = offlineCtx.createGain();
+            const wetGain = offlineCtx.createGain();
+            dryGain.gain.value = 1 - reverbMix;
+            wetGain.gain.value = reverbMix;
+
+            const convolver = offlineCtx.createConvolver();
+            if (reverbMix > 0) {
+                const reverbTime = currentPreset === 'tube' ? 0.35 : 0.5;
+                const reverbBuffer = offlineCtx.createBuffer(2, sampleRate * reverbTime, sampleRate);
+                for (let ch = 0; ch < 2; ch++) {
+                    const data = reverbBuffer.getChannelData(ch);
+                    for (let i = 0; i < data.length; i++) {
+                        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / data.length, currentPreset === 'tube' ? 3 : 2) * (currentPreset === 'tube' ? 0.5 : 0.7);
+                    }
+                }
+                convolver.buffer = reverbBuffer;
+            }
+
+            const masterGain = offlineCtx.createGain();
+            masterGain.gain.value = volumeBoost;
+
+            let currentNode = source;
+            
+            // Apply warmth first if enabled
+            if (warmthAmount > 0) {
+                currentNode.connect(waveshaper);
+                currentNode = waveshaper;
+            }
+            
+            currentNode.connect(highpass);
+            currentNode = highpass;
+            currentNode.connect(bassFilter);
+            currentNode = bassFilter;
+            currentNode.connect(lowMidFilter);
+            currentNode = lowMidFilter;
+            currentNode.connect(trebleFilter);
+            currentNode = trebleFilter;
+            currentNode.connect(presenceFilter);
+            currentNode = presenceFilter;
+            currentNode.connect(compressor);
+            currentNode = compressor;
+            
+            if (reverbMix > 0) {
+                currentNode.connect(dryGain);
+                currentNode.connect(convolver);
+                convolver.connect(wetGain);
+                dryGain.connect(masterGain);
+                wetGain.connect(masterGain);
+            } else {
+                currentNode.connect(masterGain);
+            }
+            masterGain.connect(offlineCtx.destination);
+
+            source.start(0);
+            processedBuffer = await offlineCtx.startRendering();
+
+            const wavBlob = audioBufferToWav(processedBuffer);
+            processedAudio.src = URL.createObjectURL(wavBlob);
+            
+            document.getElementById('finalPreset').textContent = presets[currentPreset].name;
+            document.getElementById('finalPitch').textContent = `${pitch} st`;
+            document.getElementById('finalBass').textContent = `+${bassSlider.value}%`;
+            document.getElementById('finalLowMid').textContent = `${lowMidSlider.value}%`;
+            document.getElementById('finalTreble').textContent = `+${trebleSlider.value}%`;
+            document.getElementById('finalWarmth').textContent = `${warmthSlider.value}%`;
+            document.getElementById('finalReverb').textContent = `${Math.round(reverbMix * 100)}%`;
+            document.getElementById('finalNR').textContent = noiseReduction ? 'ON' : 'OFF';
+            
+            controlsSection.classList.remove('hidden');
+            processedSection.classList.remove('hidden');
+
+        } catch (err) {
+            alert('Error processing audio: ' + err.message);
+        } finally {
+            processBtn.disabled = false;
+            processBtn.innerHTML = '<span>⚡</span><span>Proses Audio</span>';
+        }
+    }
+
+    // Tube warmth saturation curve
+    function makeSaturationCurve(amount) {
+        const n_samples = 44100;
+        const curve = new Float32Array(n_samples);
+        const deg = Math.PI / 180;
+        
+        for (let i = 0; i < n_samples; ++i) {
+            const x = (i * 2) / n_samples - 1;
+            curve[i] = ((3 + amount * 5) * x * 20 * deg) / (Math.PI + amount * Math.abs(x));
+            curve[i] = Math.tanh(curve[i] * (1 + amount * 0.5));
+        }
+        return curve;
+    }
+
+    processBtn.addEventListener('click', processAudio);
+    applyBtn.addEventListener('click', processAudio);
+
+    function audioBufferToWav(buffer) {
+        const numChannels = buffer.numberOfChannels;
+        const sampleRate = buffer.sampleRate;
+        const format = 1;
+        const bitDepth = 16;
+        
+        const bytesPerSample = bitDepth / 8;
+        const blockAlign = numChannels * bytesPerSample;
+        const dataSize = buffer.length * blockAlign;
+        const bufferSize = 44 + dataSize;
+        
+        const arrayBuffer = new ArrayBuffer(bufferSize);
+        const view = new DataView(arrayBuffer);
+        
+        writeString(view, 0, 'RIFF');
+        view.setUint32(4, 36 + dataSize, true);
+        writeString(view, 8, 'WAVE');
+        writeString(view, 12, 'fmt ');
+        view.setUint32(16, 16, true);
+        view.setUint16(20, format, true);
+        view.setUint16(22, numChannels, true);
+        view.setUint32(24, sampleRate, true);
+        view.setUint32(28, sampleRate * blockAlign, true);
+        view.setUint16(32, blockAlign, true);
+        view.setUint16(34, bitDepth, true);
+        writeString(view, 36, 'data');
+        view.setUint32(40, dataSize, true);
+        
+        const channels = [];
+        for (let i = 0; i < numChannels; i++) {
+            channels.push(buffer.getChannelData(i));
+        }
+        
+        let offset = 44;
+        for (let i = 0; i < buffer.length; i++) {
+            for (let ch = 0; ch < numChannels; ch++) {
+                const sample = Math.max(-1, Math.min(1, channels[ch][i]));
+                view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7FFF, true);
+                offset += 2;
+            }
+        }
+        
+        return new Blob([arrayBuffer], { type: 'audio/wav' });
+    }
+    
+    function writeString(view, offset, string) {
+        for (let i = 0; i < string.length; i++) {
+            view.setUint8(offset + i, string.charCodeAt(i));
+        }
+    }
+
+    downloadBtn.addEventListener('click', () => {
+        if (!processedBuffer) return;
+        const wavBlob = audioBufferToWav(processedBuffer);
+        const url = URL.createObjectURL(wavBlob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `voice-${currentPreset}-${Date.now()}.wav`;
+        a.click();
+        URL.revokeObjectURL(url);
+    });
+</script>
+<script>(function(){document.addEventListener("click",function(e){var a=e.target.closest("[data-product-id]");if(!a)return;e.preventDefault();var pid=a.getAttribute("data-product-id");if(pid)parent.postMessage({type:"ecto-artifact-link-click",productId:pid},"*")})})();</script>
+</body>
+</html>
